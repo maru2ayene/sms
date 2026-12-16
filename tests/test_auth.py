@@ -1,0 +1,46 @@
+from lib import *
+g = Client()
+check('landing page', 'Student Login' in g.get('index.php').text)
+for p in ['student/dashboard.php', 'admin/dashboard.php', 'employer/dashboard.php']:
+    check(f'guest blocked {p}', 'auth/login.php' in g.get(p).url)
+a = Client(); check('admin login', 'admin/dashboard' in a.login('admin', 'admin@sms.test', 'Admin@123').url)
+s = Client(); check('student login', 'student/dashboard' in s.login('student', 'amina@sms.test', 'Student@123').url)
+check('student cannot open admin', s.get('admin/dashboard.php').status_code == 403)
+check('student cannot open employer', s.get('employer/dashboard.php').status_code == 403)
+e = Client(); check('employer login', 'employer/dashboard' in e.login('employer', 'hr@savannatech.test', 'Employer@123').url)
+check('employer cannot open admin', e.get('admin/dashboard.php').status_code == 403)
+w = Client(); check('wrong portal refused', 'Incorrect' in w.login('admin', 'amina@sms.test', 'Student@123').text)
+check('sql injection refused', 'Incorrect' in w.login('student', "' OR 1=1 -- @x.com", 'x').text)
+check('missing csrf refused', Client().post('auth/login.php?role=student', {'email': 'a@b.c', 'password': 'x'}, csrf=False).status_code == 419)
+l = Client()
+for i in range(5): l.login('student', 'brian@sms.test', 'bad')
+check('lockout', 'Too many' in l.login('student', 'brian@sms.test', 'Student@123').text)
+
+form = dict(first_name='Test', last_name='<script>x</script>', gender='Female', date_of_birth='2004-01-01', phone='0712345678', address='Nairobi',
+            department_id='1', program_id='1', year_level='1', enrollment_year='2026', email='new@sms.test', password='Str0ng!pass', confirm='Str0ng!pass')
+r = Client()
+check('weak password', 'Password needs' in r.post('auth/register-student.php', {**form, 'password': 'abc', 'confirm': 'abc'}).text)
+check('mismatch', 'does not match' in r.post('auth/register-student.php', {**form, 'confirm': 'Str0ng!pasX'}).text)
+check('duplicate email', 'already registered' in r.post('auth/register-student.php', {**form, 'email': 'amina@sms.test'}).text)
+check('program/department mismatch', 'must belong' in r.post('auth/register-student.php', {**form, 'program_id': '3'}).text)
+check('fake image refused', 'Allowed file types' in r.post('auth/register-student.php', form, files={'photo': ('x.png', b'<?php echo 1;', 'image/png')}).text)
+check('register student', 'STU-2026-' in r.post('auth/register-student.php', form, files={'photo': ('p.png', PNG, 'image/png')}).text)
+n = Client(); check('new student login', 'student/dashboard' in n.login('student', 'new@sms.test', 'Str0ng!pass').url)
+
+emp = dict(company_name='Acme', contact_person='Jane', phone='0712000000', address='Nairobi', website='https://acme.test', industry='Tech', description='We do things',
+           email='acme@sms.test', password='Str0ng!pass', confirm='Str0ng!pass')
+r = Client()
+check('doc required', 'verification document is required' in r.post('auth/register-employer.php', emp).text)
+check('javascript url refused', 'http://' in r.post('auth/register-employer.php', {**emp, 'website': 'javascript://x'}, files={'verification_doc': ('d.pdf', PDF)}).text)
+check('register employer', 'administrator must approve' in r.post('auth/register-employer.php', emp, files={'verification_doc': ('d.pdf', PDF)}).text)
+
+f = Client(); t = f.post('auth/forgot.php', {'email': 'amina@sms.test'}).text
+m = re.search(r'auth/reset\.php\?token=(\w+)', t)
+check('reset link', bool(m))
+check('reset works', 'Password changed' in f.post(f'auth/reset.php?token={m[1]}', {'password': 'N3w!passw0rd', 'confirm': 'N3w!passw0rd'}).text)
+check('token single use', 'invalid or has expired' in f.get(f'auth/reset.php?token={m[1]}').text)
+check('old session ended after reset', 'auth/login' in s.get('student/dashboard.php').url)
+check('new password works', 'student/dashboard' in Client().login('student', 'amina@sms.test', 'N3w!passw0rd').url)
+a.get('admin/dashboard.php'); a.post('auth/logout.php')
+check('logout', 'auth/login' in a.get('admin/dashboard.php').url)
+finish()
